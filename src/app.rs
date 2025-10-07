@@ -19,6 +19,8 @@ use std::{
     sync::Arc,
     time::SystemTime,
 };
+use syntect::html::highlighted_html_for_string;
+use syntect_assets::assets::HighlightingAssets;
 use tokio::{
     net::TcpListener,
     sync::{Mutex, broadcast, mpsc},
@@ -109,6 +111,9 @@ impl MarkdownState {
         let html_body = markdown::to_html_with_options(content, &options)
             .unwrap_or_else(|_| "Error parsing markdown".to_string());
 
+        // Apply syntax highlighting to code blocks
+        let html_body = Self::apply_syntax_highlighting(&html_body);
+
         // Check if the HTML contains mermaid code blocks
         let has_mermaid = html_body.contains(r#"class="language-mermaid""#);
 
@@ -121,6 +126,58 @@ impl MarkdownState {
         TEMPLATE
             .replace("{CONTENT}", &html_body)
             .replace("<!-- {MERMAID_ASSETS} -->", mermaid_assets)
+    }
+
+    fn apply_syntax_highlighting(html: &str) -> String {
+        // Load syntax set and theme from syntect-assets (bat themes)
+        let assets = HighlightingAssets::from_binary();
+        let ss = assets.get_syntax_set().unwrap();
+        let theme = assets.get_theme("Monokai Extended");
+
+        let mut result = html.to_string();
+
+        // Regex pattern to match code blocks: <pre><code class="language-{lang}">...</code></pre>
+        // Exclude mermaid blocks as they need special client-side handling
+        let re = regex::Regex::new(r#"(?s)<pre><code class="language-(\w+)">(.*?)</code></pre>"#)
+            .unwrap();
+
+        // Process each code block
+        result = re
+            .replace_all(&result, |caps: &regex::Captures| {
+                let lang = &caps[1];
+
+                // Skip mermaid blocks - they need client-side rendering
+                if lang == "mermaid" {
+                    return caps[0].to_string();
+                }
+
+                let code = &caps[2];
+
+                // Decode HTML entities in code
+                let code = html_escape::decode_html_entities(code).to_string();
+
+                // Find syntax definition for the language
+                let syntax = ss
+                    .find_syntax_by_token(lang)
+                    .or_else(|| ss.find_syntax_by_extension(lang))
+                    .unwrap_or_else(|| ss.find_syntax_plain_text());
+
+                // Generate highlighted HTML
+                match highlighted_html_for_string(&code, ss, syntax, theme) {
+                    Ok(highlighted) => highlighted,
+                    Err(_) => {
+                        // Fallback to original if highlighting fails
+                        format!(
+                            r#"<pre><code class="language-{}">{}</code></pre>"#,
+                            lang,
+                            html_escape::encode_text(&code)
+                        )
+                    }
+                }
+            })
+            .to_string();
+
+        result
     }
 }
 
