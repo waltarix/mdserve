@@ -231,10 +231,13 @@
         }
 
         pre {
-            background-color: var(--code-bg);
             border-radius: 6px;
             padding: 16px;
             overflow: auto;
+        }
+        /* Fallback for code blocks without syntax highlighting */
+        pre:not([style]) {
+            background-color: var(--code-bg);
         }
         code {
             background-color: var(--code-bg);
@@ -245,6 +248,13 @@
         pre code {
             background-color: transparent;
             padding: 0;
+        }
+        /* Ensure syntect inline styles take precedence */
+        pre[style] {
+            background-color: inherit !important;
+        }
+        pre[style] code {
+            background-color: transparent !important;
         }
         blockquote {
             border-left: 4px solid var(--border-color-light);

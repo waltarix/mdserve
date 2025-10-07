@@ -150,9 +150,10 @@ fn main() {
     // Check strikethrough
     assert!(body.contains("<del>deleted text</del>"));
 
-    // Check code block
-    assert!(body.contains("<pre>"));
-    assert!(body.contains("fn main()"));
+    // Check code block (with syntax highlighting)
+    assert!(body.contains(r#"<pre style="#) || body.contains("<pre><code"));
+    assert!(body.contains("fn"));
+    assert!(body.contains("main"));
 }
 
 #[tokio::test]
@@ -312,9 +313,9 @@ console.log("Hello World");
     assert!(body.contains("function transformMermaidCodeBlocks()"));
     assert!(body.contains("function getMermaidTheme()"));
 
-    // Should contain regular JavaScript code block without mermaid treatment
-    assert!(body.contains(r#"class="language-javascript""#));
-    assert!(body.contains("console.log"));
+    // Should contain regular JavaScript code block (with syntax highlighting applied)
+    assert!(body.contains("console"));
+    assert!(body.contains("log"));
 }
 
 #[tokio::test]
@@ -347,9 +348,11 @@ Just regular markdown content.
     // Should still contain the Mermaid initialization functions (they're always present)
     assert!(body.contains("function initMermaid()"));
 
-    // Should contain regular code blocks
-    assert!(body.contains(r#"class="language-javascript""#));
-    assert!(body.contains(r#"class="language-bash""#));
+    // Should contain regular code blocks (with syntax highlighting applied)
+    // Note: class attributes are removed after syntax highlighting
+    assert!(body.contains("console"));
+    assert!(body.contains("log"));
+    assert!(body.contains("echo"));
 }
 
 #[tokio::test]
@@ -452,4 +455,112 @@ async fn test_mermaid_js_etag_caching() {
 
     assert_eq!(response_200.status_code(), 200);
     assert!(!response_200.as_bytes().is_empty());
+}
+
+#[tokio::test]
+async fn test_syntax_highlighting_applied() {
+    let markdown_content = r#"# Syntax Highlighting Test
+
+```rust
+fn main() {
+    println!("Hello, world!");
+}
+```
+
+```python
+def hello():
+    print("Hello from Python")
+```
+
+```javascript
+function hello() {
+    console.log("Hello from JS");
+}
+```
+"#;
+
+    let (server, _temp_file) = create_test_server(markdown_content).await;
+
+    let response = server.get("/").await;
+
+    assert_eq!(response.status_code(), 200);
+    let body = response.text();
+
+    // Check that syntect generated inline styles
+    assert!(body.contains(r#"<pre style="#));
+    assert!(body.contains(r#"<span style="#));
+
+    // Check that code content is present (may be wrapped in spans)
+    assert!(body.contains("fn "));
+    assert!(body.contains("main"));
+    assert!(body.contains("println!"));
+    assert!(body.contains("def "));
+    assert!(body.contains("hello"));
+    assert!(body.contains("print"));
+    assert!(body.contains("function "));
+    assert!(body.contains("console"));
+    assert!(body.contains("log"));
+}
+
+#[tokio::test]
+async fn test_syntax_highlighting_multiple_languages() {
+    let markdown_content = r#"# Multiple Languages
+
+## Rust
+```rust
+struct Point { x: i32, y: i32 }
+```
+
+## Go
+```go
+type Point struct { X int; Y int }
+```
+
+## TypeScript
+```typescript
+interface Point { x: number; y: number; }
+```
+"#;
+
+    let (server, _temp_file) = create_test_server(markdown_content).await;
+
+    let response = server.get("/").await;
+
+    assert_eq!(response.status_code(), 200);
+    let body = response.text();
+
+    // All three languages should be highlighted (keywords may be in separate spans)
+    assert!(body.contains("struct"));
+    assert!(body.contains("Point"));
+    assert!(body.contains("type"));
+    assert!(body.contains("interface"));
+
+    // Should have multiple pre tags with inline styles
+    let pre_style_count = body.matches(r#"<pre style="#).count();
+    assert!(pre_style_count >= 3);
+}
+
+#[tokio::test]
+async fn test_plain_code_blocks_still_work() {
+    let markdown_content = r#"# Plain Code
+
+```
+This is a plain code block without language specification
+```
+
+```unknown_lang
+This uses an unknown language
+```
+"#;
+
+    let (server, _temp_file) = create_test_server(markdown_content).await;
+
+    let response = server.get("/").await;
+
+    assert_eq!(response.status_code(), 200);
+    let body = response.text();
+
+    // Plain text should still be rendered
+    assert!(body.contains("plain code block"));
+    assert!(body.contains("unknown language"));
 }
